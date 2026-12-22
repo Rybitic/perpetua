@@ -90,6 +90,10 @@ describe('Binance client', () => {
     const api = new Binance({ key: 'k', secret: 's', env: 'live' }, f as any); api.budget = 1e9; const got = await api.incomeWindow(T, T + DAY); expect(new Set(got.map(g => g.tranId)).size).toBe(3500);
   });
   it('reports a bad key', async () => { const api = new Binance({ key: 'k', secret: 's', env: 'live' }, (async (u: string) => u.includes('/time') ? new Response('{"serverTime":1}') : new Response('{"code":-2015,"msg":"x"}', { status: 401 })) as any); await expect(api.alias()).rejects.toMatchObject({ code: -2015, auth: true } as Partial<ApiError>); });
+  it('gives up on a request that never answers', async () => {
+    let n = 0; const api = new Binance({ key: 'k', secret: 's', env: 'live' }, ((_: string, o: RequestInit) => { n++; return new Promise((_, no) => o.signal!.addEventListener('abort', () => no(new Error('aborted')))); }) as any); api.timeout = 20;
+    await expect(api.alias()).rejects.toMatchObject({ code: 0, message: expect.stringContaining('timed out') }); expect(n).toBe(2);
+  });
   it('keeps history gaps as separate coverage', () => { const a = { ...emptyVault('x'), coverage: [[0, 10]] as [number, number][] }, b = { ...emptyVault('x'), coverage: [[20, 30]] as [number, number][] }; expect(mergeVault(a, b).coverage).toEqual([[0, 10], [20, 30]]); });
   it('seals the key and history behind the passphrase', async () => {
     const c = { key: 'KEYKEY', secret: 'SECSEC', env: 'live' as const }, l = await makeLock(c, 'correct horse battery'); expect(l.blob).not.toContain('SECSEC'); expect(l.key.extractable).toBe(false);

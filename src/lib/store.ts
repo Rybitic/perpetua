@@ -1,8 +1,10 @@
 import type { Creds, Vault } from './types';
-const open = () => new Promise<IDBDatabase>((ok, no) => {
-  const r = indexedDB.open('perpetua', 1);
-  r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+const openOnce = (ms: number) => new Promise<IDBDatabase>((ok, no) => {
+  let late = false; const r = indexedDB.open('perpetua', 1), t = setTimeout(() => { late = true; no(new Error('Storage did not respond')); }, ms);
+  r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => { clearTimeout(t); if (late) r.result.close(); else ok(r.result); }; r.onerror = () => { clearTimeout(t); no(r.error); };
 });
+/** Safari can leave the first open hanging after an app starts; asking again usually works. */
+const open = () => openOnce(3000).catch(() => openOnce(5000));
 async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const db = await open();
   try { return await new Promise<T>((ok, no) => { const t = db.transaction('kv', mode), r = fn(t.objectStore('kv')); t.oncomplete = () => ok(r.result); t.onerror = t.onabort = () => no(t.error ?? r.error); }); }

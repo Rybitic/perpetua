@@ -1,5 +1,5 @@
 import { ArrowRight, ExternalLink, Fingerprint, KeyRound, LockKeyhole } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Creds, Env } from './lib/types';
 import type { Progress } from './lib/binance';
 import { eraseAll, makeLock, openLock, savedLock, type Lock } from './lib/store';
@@ -15,11 +15,13 @@ export function Connect({ onConnect, onDemo, progress, error, wait }: { onConnec
       if (locked) { let o; try { o = await openLock(savedLock()!, pass); } catch { setErr('That passphrase doesn’t match.'); return; } await onConnect(o.creds, o); return; }
       const c: Creds = { key: key.trim(), secret: secret.trim(), env }; await onConnect(c, await makeLock(c, pass));
     } finally { setBusy(false); setPass(''); setAgain(''); } };
+  const [slow, setSlow] = useState(false), stage = progress?.label;
+  useEffect(() => { setSlow(false); if (!busy || wait) return; const t = setTimeout(() => setSlow(true), 15_000); return () => clearTimeout(t); }, [busy, wait, stage, progress?.done]);
   const [pk] = useState(hasPasskey);
   const face = async () => { setErr(''); let o; try { o = await unlockWithPasskey(); } catch (e) { setErr(passkeyError(e)); return; } setBusy(true); try { await onConnect(o.creds, o); } finally { setBusy(false); } };
   return <main className="connect"><section className="cn-l"><div className="brand"><img src={import.meta.env.BASE_URL + "icon.svg"} alt="" width={34} height={34} />Perpetua</div><h1>See how you really trade.</h1><p className="lede">Connect Binance Futures and your fills, fees and funding become a clear picture of what works, what costs you, and what to change.</p><Rays />{!OWNER && <button className="btn big" onClick={onDemo} disabled={busy}>Explore with demo data <ArrowRight size={17} /></button>}</section>
     <section className="cn-r"><form onSubmit={submit} className="card" autoComplete="off"><h2>{locked ? 'Unlock your key' : 'Connect your account'}</h2>
-      {busy ? <div className="prog" role="status"><p>{wait ? 'Pausing to stay within Binance’s limits. This continues by itself.' : progress?.label ?? 'Checking your key'}…</p><div className="bar"><i style={{ width: `${progress ? Math.max(4, progress.done / Math.max(1, progress.total) * 100) : 4}%`, background: 'var(--accent)' }} /></div><small>The first sync reads three months of history and can take a few minutes. Keep this tab open.</small></div> : <>
+      {busy ? <div className="prog" role="status"><p>{wait ? 'Pausing to stay within Binance’s limits. This continues by itself.' : progress?.label ?? 'Checking your key'}…</p><div className="bar"><i style={{ width: `${progress ? Math.max(4, progress.done / Math.max(1, progress.total) * 100) : 4}%`, background: 'var(--accent)' }} /></div><small>The first sync reads three months of history and can take a few minutes. Keep this tab open.</small>{slow && <p className="warn">This is taking longer than usual. <button type="button" className="link" onClick={() => location.reload()}>Start over</button></p>}</div> : <>
       {locked ? <>{pk && <><button type="button" className="btn pri" onClick={face}><Fingerprint size={18} /> Unlock with {biometric()}</button><p className="or">or use your passphrase</p></>}<label>Passphrase<input type="password" value={pass} onChange={e => setPass(e.target.value)} required autoFocus={!pk} autoComplete="off" /></label><button className={pk ? 'btn' : 'btn pri'}><LockKeyhole size={16} /> Unlock</button><button type="button" className="link" onClick={async () => { if (!sure) { setSure(true); return; } try { await eraseAll(); setLocked(false); setSure(false); setPass(''); } catch { setErr('The saved data couldn’t be erased.'); } }}>{sure ? 'Erase the saved key and history from this browser?' : 'Forgot it? Start again'}</button></> : <>
         <Seg label="Environment" v={env} set={setEnv} opts={[['live', 'Live account'], ['demo-trading', 'Binance demo trading']]} />
         <label>API key<input value={key} onChange={e => setKey(e.target.value)} required spellCheck={false} autoComplete="off" /></label><label>Secret key<input type="password" value={secret} onChange={e => setSecret(e.target.value)} required autoComplete="off" /></label>

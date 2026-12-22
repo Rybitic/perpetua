@@ -42,6 +42,7 @@ export class Binance {
   private gate: Promise<void> = Promise.resolve();
   /** weight per minute we allow ourselves; Binance's limit is 2400 per IP */
   budget = 1400;
+  timeout = 12_000;
   onWait?: (ms: number) => void;
   constructor(private creds: Creds, private f: typeof fetch = (...a) => fetch(...a)) { this.base = BASE[creds.env]; }
 
@@ -69,14 +70,16 @@ export class Binance {
       q.set('recvWindow', '10000'); q.set('timestamp', String(Date.now() + this.offset));
       qs = q.toString(); qs += '&signature=' + await hmacHex(this.creds.secret, qs);
     } else qs = q.toString();
-    let r: Response;
+    let r: Response, body: any;
+    // Phones can leave a request hanging forever (weak signal, relay, app switched away), so every call has a deadline.
+    const ac = new AbortController(), timer = setTimeout(() => ac.abort(), this.timeout);
     try {
-      r = await this.f(`${this.base}${path}${qs ? '?' + qs : ''}`, { method: 'GET', headers: signed ? { 'X-MBX-APIKEY': this.creds.key } : {}, referrerPolicy: 'no-referrer', credentials: 'omit', cache: 'no-store' });
+      r = await this.f(`${this.base}${path}${qs ? '?' + qs : ''}`, { method: 'GET', headers: signed ? { 'X-MBX-APIKEY': this.creds.key } : {}, referrerPolicy: 'no-referrer', credentials: 'omit', cache: 'no-store', signal: ac.signal });
+      body = await r.json().catch(e => { if (ac.signal.aborted) throw e; return null; });
     } catch {
-      if (tries < 2) { await sleep(800 * (tries + 1)); return this.get(path, params, weight, signed, tries + 1); }
-      throw new ApiError(0, 'Couldn’t reach Binance. Check your connection, ad blocker or VPN. Binance Futures is also unavailable from some countries.');
-    }
-    const body: any = await r.json().catch(() => null);
+      if (tries < (ac.signal.aborted ? 1 : 2)) { await sleep(800 * (tries + 1)); return this.get(path, params, weight, signed, tries + 1); }
+      throw new ApiError(0, `${ac.signal.aborted ? 'Binance didn’t answer in time' : 'Couldn’t reach Binance'}. Try switching between Wi-Fi and mobile data, and turn off any VPN, ad blocker or iCloud Private Relay. Binance Futures is also unavailable from some countries. (${path.split('/').pop()}: ${ac.signal.aborted ? 'timed out' : 'blocked or offline'})`);
+    } finally { clearTimeout(timer); }
     if (r.ok) return body;
     if (r.status === 451 || r.status === 403) throw new ApiError(0, 'Binance refused the request from your location or network.', r.status);
     if (r.status === 429 && tries < 1) { this.onWait?.(60_000); await sleep(60_000); return this.get(path, params, weight, signed, tries + 1); }

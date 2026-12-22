@@ -29,7 +29,7 @@ export function App() {
   const [demo, setDemo] = useState(false), [progress, setProg] = useState<Progress | null>(null), [wait, setWait] = useState(false), [error, setError] = useState(''), [syncing, setSyncing] = useState(false);
   const [view, setView] = useState<string>(hashView), [range, setRange] = useState<Range>('90'), [cust, setCust] = useState<[string, string]>(['', '']), [symbol, setSymbol] = useState<string | null>(null);
   const [day, setDay] = useState<number | null>(null), [tradeId, setTrade] = useState<string | null>(null), [panel, setPanel] = useState<'' | 'settings' | 'share' | 'cmd'>('');
-  const api = useRef<Binance | null>(null), lock = useRef<Lock | null>(null), vref = useRef<Vault | null>(null), busy = useRef(false), sref = useRef<typeof snap>(null), gen = useRef(0); vref.current = vault; sref.current = snap;
+  const api = useRef<Binance | null>(null), lock = useRef<Lock | null>(null), vref = useRef<Vault | null>(null), busy = useRef(false), sref = useRef<typeof snap>(null), gen = useRef(0), noSave = useRef(false); vref.current = vault; sref.current = snap;
   setHidden(prefs.hide);
   const setPrefs = useCallback((p: Partial<Prefs>) => setP(o => { const n = { ...o, ...p }; savePrefs(n); return n; }), []);
   useEffect(() => { const d = document.documentElement; if (prefs.theme === 'auto') delete d.dataset.theme; else d.dataset.theme = prefs.theme; }, [prefs.theme]);
@@ -37,15 +37,17 @@ export function App() {
   const go = useCallback((v: string) => { location.hash = v; scrollTo(0, 0); }, []);
 
   const pull = useCallback(async (v: Vault, a: Binance, k: CryptoKey) => {
-    const g = gen.current, before = await a.live(v.latest); let nv = await sync(a, v, before.positions.map(p => p.symbol), p => { setWait(false); setProg(p); });
+    const g = gen.current; setProg({ label: 'Reading your positions', done: 0, total: 1 }); const before = await a.live(v.latest); let nv = await sync(a, v, before.positions.map(p => p.symbol), p => { setWait(false); setProg(p); });
     const now = await a.live(nv.latest); if (g !== gen.current) return;
     nv = { ...nv, notes: { ...nv.notes, ...(vref.current?.id === nv.id ? vref.current.notes : {}) } };
-    if (g !== gen.current) return; await saveVault(nv, k).catch(() => { nv = { ...nv, warnings: [...nv.warnings, 'This browser wouldn’t save your history, so it will be read again next time.'] }; });
-    if (g !== gen.current) return; setVault(nv); setLive(now); setSnap({ at: Date.now(), wallet: now.walletUsd, held: heldOf(now) });
+    if (noSave.current) nv = { ...nv, warnings: [...nv.warnings, 'Your saved history couldn’t be opened, so it’s missing here and new notes won’t be kept. It hasn’t been changed. Close and reopen the app to try again.'] };
+    vref.current = nv; setVault(nv); setLive(now); setSnap({ at: Date.now(), wallet: now.walletUsd, held: heldOf(now) });
+    // Saving happens after the page is shown, so slow storage can't hold it up.
+    if (!noSave.current) saveVault(nv, k).catch(() => { if (g === gen.current) setError('This browser couldn’t save your history, so it will be read again next time.'); });
   }, []);
   const connect = useCallback(async (c: Creds, l: Lock) => {
-    setError(''); setProg(null); setWait(false); const a = new Binance(c); a.onWait = () => setWait(true); gen.current++;
-    try { const id = await a.alias(); if (!allowed(await fingerprint(id))) throw new Error('This is a private dashboard. It only opens for its owner’s Binance account.'); const v = await loadVault(id, l.key).catch(() => undefined) ?? emptyVault(id); await pull(v, a, l.key); saveLock(l); lock.current = l; api.current = a; setDemo(false); return true; }
+    setError(''); setProg({ label: 'Contacting Binance', done: 0, total: 1 }); setWait(false); noSave.current = false; const a = new Binance(c); a.onWait = () => setWait(true); gen.current++;
+    try { const id = await a.alias(); if (!allowed(await fingerprint(id))) throw new Error('This is a private dashboard. It only opens for its owner’s Binance account.'); setProg({ label: 'Opening your saved history', done: 0, total: 1 }); const v = await loadVault(id, l.key).catch(() => { noSave.current = true; return undefined; }) ?? emptyVault(id); await pull(v, a, l.key); saveLock(l); lock.current = l; api.current = a; setDemo(false); return true; }
     catch (e) { setError(explain(e)); return false; } finally { setProg(null); setWait(false); }
   }, [pull]);
   const refresh = useCallback(async () => { const a = api.current, v = vref.current, l = lock.current; if (!a || !v || !l || busy.current) return; busy.current = true; setSyncing(true); try { await pull(v, a, l.key); setError(''); } catch (e) { setError(explain(e)); } finally { busy.current = false; setSyncing(false); setProg(null); } }, [pull]);
@@ -70,7 +72,7 @@ export function App() {
   const r = useMemo(() => vault && snap ? report(vault, trades, { from, to, symbol, tz: prefs.tz, walletNow: snap.wallet }) : null, [vault?.fills, vault?.income, trades, from, to, symbol, prefs.tz, snap]);
   if (!vault || !live || !snap || !r) return <Connect onConnect={connect} onDemo={startDemo} progress={progress} error={error} wait={wait} />;
 
-  const setNote = (id: string, n: Note) => { const v = vref.current!, notes = { ...v.notes }; if (n.note || n.tags.length) notes[id] = n; else delete notes[id]; const nv = { ...v, notes }; vref.current = nv; setVault(nv); if (!demo && lock.current) saveVault(nv, lock.current.key).catch(() => setError('Your note couldn’t be saved in this browser.')); };
+  const setNote = (id: string, n: Note) => { const v = vref.current!, notes = { ...v.notes }; if (n.note || n.tags.length) notes[id] = n; else delete notes[id]; const nv = { ...v, notes }; vref.current = nv; setVault(nv); if (!demo && lock.current && !noSave.current) saveVault(nv, lock.current.key).catch(() => setError('Your note couldn’t be saved in this browser.')); };
   const label = { '7': 'Last 7 days', '30': 'Last 30 days', '90': 'Last 90 days', all: 'All history', custom: `${date(from || r.from, prefs.tz)} to ${date(to, prefs.tz)}` }[range];
   const ctx: Ctx = { v: vault, trades, r, live, prefs, setPrefs, demo, symbol, setSymbol: s => { setSymbol(s); scrollTo({ top: 0, behavior: 'smooth' }); }, openDay: setDay, openTrade: t => setTrade(t.id), go, setNote, rangeLabel: label,
     candles: async (s, step, a, b) => demo ? (await import('./lib/demo')).demoCandles(s, a, b, step) : api.current!.candles(s, { 6e4: '1m', 3e5: '5m', 9e5: '15m', 36e5: '1h', 144e5: '4h', 864e5: '1d' }[step] ?? '1d', a, b, 499) };
