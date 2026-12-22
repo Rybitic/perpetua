@@ -3,6 +3,7 @@
 A private dashboard for Binance USDⓈ-M Futures results. It is a static site: there is no backend.
 
 - **Keys** stay in the browser. Requests are signed with WebCrypto and sent straight to Binance. The key and saved history are encrypted with a required passphrase (AES-GCM, PBKDF2) and the page locks itself when idle.
+- **Face ID and Touch ID.** Optional passkey unlock using the WebAuthn PRF extension. The passkey seals the encryption key, so it is not just a screen lock. Set up once per device.
 - **Owner lock.** Put your account fingerprint (Settings, Security) in `src/owner.ts` and the site refuses every other account. This is a courtesy barrier in client code; what protects your data is that it is never on the server.
 - **Read-only by design.** The client can only send GET requests. Still, create a key with only "Enable Reading" on.
 - **Locked down.** The content security policy lets the page talk only to `fapi.binance.com` and `demo-fapi.binance.com`.
