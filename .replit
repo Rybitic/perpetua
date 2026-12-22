@@ -1,0 +1,26 @@
+modules = ["nodejs-22"]
+run = "npm install && npm run dev"
+
+[[ports]]
+localPort = 5173
+externalPort = 80
+
+[deployment]
+deploymentTarget = "static"
+publicDir = "dist"
+build = ["sh", "-c", "npm ci && npm run build"]
+
+[[deployment.responseHeaders]]
+path = "/*"
+name = "Content-Security-Policy"
+value = "frame-ancestors 'none'"
+
+[[deployment.responseHeaders]]
+path = "/*"
+name = "X-Content-Type-Options"
+value = "nosniff"
+
+[[deployment.responseHeaders]]
+path = "/*"
+name = "Referrer-Policy"
+value = "no-referrer"
